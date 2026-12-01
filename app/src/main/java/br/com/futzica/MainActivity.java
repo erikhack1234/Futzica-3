@@ -1,3 +1,4 @@
+
 package br.com.futzica;
 
 import android.app.Activity;
@@ -5,20 +6,34 @@ import android.os.Bundle;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.view.Gravity;
-import android.webkit.WebChromeClient;
-import android.webkit.WebSettings;
+import android.net.Uri;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.view.Gravity;
+import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.FrameLayout;
+
+import java.io.ByteArrayInputStream;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 public class MainActivity extends Activity {
 
+    private WebView webView;
+    private LinearLayout root;
+    private boolean viewingChannel = false;
+
     private final String[] channelNames = {
-        "ESPN", "ESPN 2", "ESPN 3",
+        "ESPN 1", "ESPN 2", "ESPN 3",
         "ESPN 4", "ESPN 5", "ESPN 6"
     };
 
@@ -31,322 +46,274 @@ public class MainActivity extends Activity {
         "https://nphd.blog/tv/espn6"
     };
 
-    private FrameLayout root;
-    private WebView webView;
-    private boolean watching = false;
-
-    private final int background = Color.rgb(10, 11, 17);
-    private final int red = Color.rgb(239, 48, 62);
+    // Domínios conhecidos de anúncios e rastreadores
+    private final Set<String> blockedDomains = new HashSet<>(Arrays.asList(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "adservice.google.com",
+        "adnxs.com",
+        "popads.net",
+        "popcash.net",
+        "propellerads.com",
+        "taboola.com",
+        "outbrain.com",
+        "exoclick.com",
+        "trafficjunky.com",
+        "adsterra.com",
+        "richads.com",
+        "juicyads.com",
+        "onclicka.com",
+        " hilltopads.com".trim()
+    ));
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
+    protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
-        getWindow().setStatusBarColor(background);
-        getWindow().setNavigationBarColor(Color.BLACK);
-
+        getWindow().setStatusBarColor(Color.rgb(12, 12, 18));
+        getWindow().setNavigationBarColor(Color.rgb(12, 12, 18));
         showHome();
     }
 
-    private int dp(float value) {
-        return (int) (value * getResources()
-            .getDisplayMetrics().density + 0.5f);
+    private boolean isBlocked(String url) {
+        try {
+            String host = Uri.parse(url).getHost();
+            if (host == null) return false;
+
+            host = host.toLowerCase();
+
+            for (String domain : blockedDomains) {
+                if (host.equals(domain) || host.endsWith("." + domain)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {}
+
+        return false;
     }
 
-    private GradientDrawable shape(
-        int color, int radius, int strokeColor, int strokeWidth
-    ) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(radius));
-
-        if (strokeWidth > 0) {
-            d.setStroke(dp(strokeWidth), strokeColor);
-        }
-
-        return d;
+    private WebResourceResponse emptyResponse() {
+        return new WebResourceResponse(
+            "text/plain",
+            "UTF-8",
+            204,
+            "No Content",
+            Collections.emptyMap(),
+            new ByteArrayInputStream(new byte[0])
+        );
     }
 
-    private TextView text(
-        String value, int size, int color, boolean bold
-    ) {
-        TextView t = new TextView(this);
-        t.setText(value);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        t.setGravity(Gravity.CENTER_VERTICAL);
+    private void setupWebView() {
+        webView = new WebView(this);
 
-        if (bold) {
-            t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        }
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setLoadWithOverviewMode(true);
+        settings.setUseWideViewPort(true);
+        settings.setAllowFileAccess(false);
+        settings.setSupportMultipleWindows(false);
 
-        return t;
+        webView.setBackgroundColor(Color.BLACK);
+        webView.setWebChromeClient(new WebChromeClient());
+
+        webView.setWebViewClient(new WebViewClient() {
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(
+                WebView view, WebResourceRequest request) {
+
+                String url = request.getUrl().toString();
+
+                if (isBlocked(url)) {
+                    return emptyResponse();
+                }
+
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(
+                WebView view, String url) {
+
+                if (isBlocked(url)) {
+                    return emptyResponse();
+                }
+
+                return super.shouldInterceptRequest(view, url);
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(
+                WebView view, WebResourceRequest request) {
+
+                String scheme = request.getUrl().getScheme();
+
+                if (scheme == null) return true;
+
+                if (scheme.equalsIgnoreCase("http") ||
+                    scheme.equalsIgnoreCase("https")) {
+                    return false;
+                }
+
+                // Bloqueia links de aplicativos e redirecionamentos externos
+                return true;
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(
+                WebView view, String url) {
+
+                Uri uri = Uri.parse(url);
+                String scheme = uri.getScheme();
+
+                if (scheme == null) return true;
+
+                return !scheme.equalsIgnoreCase("http") &&
+                       !scheme.equalsIgnoreCase("https");
+            }
+        });
+    }
+
+    private GradientDrawable background(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(radius);
+        return drawable;
+    }
+
+    private TextView makeText(String text, int size, int color) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(size);
+        tv.setTextColor(color);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTypeface(null, Typeface.BOLD);
+        return tv;
     }
 
     private void showHome() {
-        watching = false;
+        viewingChannel = false;
 
-        if (webView != null) {
-            webView.stopLoading();
-            webView.destroy();
-            webView = null;
-        }
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.rgb(12, 12, 18));
 
-        root = new FrameLayout(this);
-        root.setBackgroundColor(background);
+        TextView title = makeText("FUTZICA", 30, Color.WHITE);
+        title.setPadding(0, 35, 0, 5);
+        root.addView(title);
+
+        TextView subtitle = makeText(
+            "SELECIONE SEU CANAL",
+            12,
+            Color.rgb(160, 160, 175)
+        );
+        subtitle.setPadding(0, 0, 0, 25);
+        root.addView(subtitle);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(
-            dp(20), dp(22), dp(20), dp(28)
-        );
-
-        TextView brand = text(
-            "FUTZICA", 36, Color.WHITE, true
-        );
-        brand.setGravity(Gravity.CENTER);
-        brand.setLetterSpacing(0.10f);
-
-        content.addView(
-            brand,
-            new LinearLayout.LayoutParams(-1, dp(52))
-        );
-
-        TextView subtitle = text(
-            "SUA CENTRAL DE CANAIS ESPORTIVOS",
-            12, Color.rgb(166, 170, 184), true
-        );
-
-        subtitle.setGravity(Gravity.CENTER);
-        subtitle.setLetterSpacing(0.08f);
-
-        LinearLayout.LayoutParams subParams =
-            new LinearLayout.LayoutParams(-1, dp(30));
-
-        subParams.bottomMargin = dp(20);
-        content.addView(subtitle, subParams);
-
-        LinearLayout liveRow = new LinearLayout(this);
-        liveRow.setGravity(Gravity.CENTER);
-        liveRow.setOrientation(LinearLayout.HORIZONTAL);
-
-        TextView liveDot = text(
-            "●", 12, red, true
-        );
-
-        liveRow.addView(liveDot);
-
-        TextView liveLabel = text(
-            "  SELECIONE UM CANAL",
-            11, Color.rgb(202, 205, 216), true
-        );
-
-        liveRow.addView(liveLabel);
-
-        LinearLayout.LayoutParams liveParams =
-            new LinearLayout.LayoutParams(-1, dp(34));
-
-        liveParams.bottomMargin = dp(12);
-        content.addView(liveRow, liveParams);
+        LinearLayout channels = new LinearLayout(this);
+        channels.setOrientation(LinearLayout.VERTICAL);
+        channels.setPadding(22, 10, 22, 20);
 
         for (int i = 0; i < channelNames.length; i++) {
-
             final int index = i;
 
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-
-            card.setPadding(
-                dp(16), dp(12), dp(16), dp(12)
+            TextView button = makeText(
+                channelNames[i] + "     ▶",
+                19,
+                Color.WHITE
             );
 
-            card.setBackground(shape(
-                Color.rgb(25, 27, 39),
-                14,
-                Color.rgb(48, 51, 67),
-                1
+            button.setBackground(background(
+                Color.rgb(32, 32, 45), 22
             ));
 
-            card.setElevation(dp(3));
+            button.setPadding(20, 25, 20, 25);
 
-            TextView badge = text(
-                "ESPN", 13, Color.WHITE, true
-            );
-
-            badge.setGravity(Gravity.CENTER);
-
-            badge.setBackground(shape(
-                red, 8, red, 1
-            ));
-
-            card.addView(
-                badge,
+            LinearLayout.LayoutParams params =
                 new LinearLayout.LayoutParams(
-                    dp(62), dp(42)
-                )
-            );
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                );
 
-            LinearLayout labels = new LinearLayout(this);
-            labels.setOrientation(LinearLayout.VERTICAL);
-            labels.setPadding(dp(13), 0, 0, 0);
+            params.setMargins(0, 0, 0, 14);
+            channels.addView(button, params);
 
-            TextView name = text(
-                channelNames[i], 18, Color.WHITE, true
-            );
-
-            TextView detail = text(
-                "CANAL ESPORTIVO  •  TOQUE PARA ABRIR",
-                9,
-                Color.rgb(151, 156, 174),
-                false
-            );
-
-            detail.setPadding(0, dp(3), 0, 0);
-
-            labels.addView(name);
-            labels.addView(detail);
-
-            card.addView(
-                labels,
-                new LinearLayout.LayoutParams(0, -2, 1)
-            );
-
-            TextView arrow = text(
-                "›", 30, red, true
-            );
-
-            arrow.setGravity(Gravity.CENTER);
-
-            card.addView(
-                arrow,
-                new LinearLayout.LayoutParams(
-                    dp(28), dp(42)
-                )
-            );
-
-            card.setOnClickListener(
-                v -> openChannel(index)
-            );
-
-            LinearLayout.LayoutParams cardParams =
-                new LinearLayout.LayoutParams(-1, dp(76));
-
-            cardParams.bottomMargin = dp(12);
-
-            content.addView(card, cardParams);
+            button.setOnClickListener(v -> openChannel(index));
         }
 
-        TextView footer = text(
-            "FUTZICA  •  ESPORTE NA TELA",
+        scroll.addView(channels);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+            -1, 0, 1
+        ));
+
+        TextView footer = makeText(
+            "FUTZICA • BLOQUEIO DE ANÚNCIOS ATIVO",
             10,
-            Color.rgb(105, 110, 127),
-            true
+            Color.rgb(120, 120, 140)
         );
-
-        footer.setGravity(Gravity.CENTER);
-
-        content.addView(
-            footer,
-            new LinearLayout.LayoutParams(-1, dp(45))
-        );
-
-        scroll.addView(content);
-        root.addView(scroll);
+        footer.setPadding(0, 15, 0, 20);
+        root.addView(footer);
 
         setContentView(root);
     }
 
     private void openChannel(int index) {
+        viewingChannel = true;
 
-        watching = true;
-
-        root = new FrameLayout(this);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.BLACK);
-
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(14), 0, dp(14), 0);
-        top.setBackgroundColor(Color.rgb(17, 18, 27));
+        top.setPadding(12, 10, 12, 10);
+        top.setBackgroundColor(Color.rgb(18, 18, 27));
 
-        TextView back = text(
-            "‹", 32, Color.WHITE, true
-        );
-
-        back.setGravity(Gravity.CENTER);
-
-        top.addView(
-            back,
-            new LinearLayout.LayoutParams(dp(42), dp(52))
-        );
-
+        TextView back = makeText("‹ VOLTAR", 15, Color.WHITE);
+        back.setPadding(12, 12, 20, 12);
         back.setOnClickListener(v -> showHome());
 
-        TextView title = text(
-            channelNames[index], 17, Color.WHITE, true
+        TextView name = makeText(
+            channelNames[index], 17, Color.WHITE
         );
 
-        title.setPadding(dp(8), 0, 0, 0);
+        top.addView(back);
+        top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
 
-        top.addView(
-            title,
-            new LinearLayout.LayoutParams(0, -1, 1)
-        );
+        root.addView(top);
 
-        TextView home = text(
-            "INÍCIO", 10, red, true
-        );
+        setupWebView();
 
-        top.addView(home);
-        home.setOnClickListener(v -> showHome());
+        root.addView(webView, new LinearLayout.LayoutParams(
+            -1, 0, 1
+        ));
 
-        page.addView(
-            top,
-            new LinearLayout.LayoutParams(-1, dp(52))
-        );
-
-        webView = new WebView(this);
-
-        WebSettings settings = webView.getSettings();
-
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setLoadsImagesAutomatically(true);
-
-        webView.setWebViewClient(new WebViewClient());
-        webView.setWebChromeClient(new WebChromeClient());
-
-        page.addView(
-            webView,
-            new LinearLayout.LayoutParams(-1, 0, 1)
-        );
-
-        root.addView(page);
         setContentView(root);
-
         webView.loadUrl(channelUrls[index]);
     }
 
     @Override
     public void onBackPressed() {
-
-        if (watching) {
-
+        if (viewingChannel) {
             if (webView != null && webView.canGoBack()) {
                 webView.goBack();
             } else {
                 showHome();
             }
-
         } else {
             super.onBackPressed();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (webView != null) {
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
     }
 }
